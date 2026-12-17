@@ -1,0 +1,17 @@
+split,filename
+train,raw/100.mat
+train,raw/105.mat
+train,raw/106.mat
+train,raw/107.mat
+train,raw/118.mat
+train,raw/119.mat
+train,raw/120.mat
+train,raw/130.mat
+train,raw/131.mat
+train,raw/132.mat
+train,raw/97.mat
+train,raw/98.mat
+test,raw/108.mat
+test,raw/121.mat
+test,raw/133.mat
+test,raw/99.mat

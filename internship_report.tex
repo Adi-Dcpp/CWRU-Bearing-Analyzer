@@ -1,0 +1,442 @@
+\documentclass[12pt,a4paper]{report}
+
+\usepackage[margin=25mm]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{pdflscape}
+\usepackage{array}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{setspace}
+\usepackage{hyperref}
+\usepackage{xcolor}
+\usepackage{enumitem}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue,
+    urlcolor=blue,
+    citecolor=blue,
+    pdftitle={CWRU Bearing Vibration Analysis and Baseline Fault Classification},
+    pdfsubject={Internship project report},
+}
+\graphicspath{{reports/figures/}}
+\setstretch{1.18}
+\setlength{\parskip}{0.35em}
+\setlength{\parindent}{0pt}
+\captionsetup{font=small,labelfont=bf}
+
+\title{
+    \vspace{2cm}
+    \textbf{CWRU Bearing Vibration Analysis}\\
+    \large Signal Features, Visualization, and Baseline Fault Classification\\[1.5cm]
+    \normalsize Internship Project Report
+}
+\author{Prepared by: \underline{\hspace{6cm}}\\[0.5cm]
+        Department / Institution: \underline{\hspace{5cm}}}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+This report documents a small, reproducible Python project for analyzing actual Case Western Reserve University (CWRU) bearing vibration recordings. The four initially supplied recordings (97--100) are healthy baseline signals. To support a healthy/fault comparison and four requested labels, twelve additional 0.007-inch Drive-End (DE) recordings were selected from CWRU's 12 kHz catalogue: inner race (105--108), rolling element/ball (118--121), and outer race at 6:00 (130--133). The total working set contains 16 files, four per class, at loads from 0 to 3 HP.
+
+The supplied scanned reference report identifies an important acquisition-rate distinction: the selected normal recordings were acquired at 48 kHz, whereas the selected fault recordings were acquired at 12 kHz. The project records the source rates separately and uses anti-aliased polyphase resampling to standardize all signals at 12 kHz before analysis. Nine statistical features are calculated from each recording and each 0.25-second machine-learning window. Representative waveform and FFT charts are generated.
+
+The four-recording mean RMS values are 0.0622 g (healthy), 0.1448 g (ball fault), 0.2994 g (inner race), and 0.6030 g (outer race). A recording-level split assigns 12 files (460 windows) to training and four files (160 windows, 40 per class) to testing before any window generation. Decision Tree and Random Forest models both obtain 1.000 accuracy and macro precision, recall, and F1 on this one deterministic test split. Because the test comprises only four correlated recordings and may share CWRU test hardware with training recordings at other loads, these perfect window scores are preliminary and do not establish field generalization.
+
+The report distinguishes results calculated by this project from results transcribed from the user-supplied reference PDF. It includes the full per-file feature table, generated plots, methodology, reproducibility steps, limitations, and recommendations for a stronger follow-up evaluation.
+\end{abstract}
+
+\tableofcontents
+\listoffigures
+\listoftables
+
+\chapter{Introduction}
+
+\section{Background}
+Rolling-element bearings support rotating machinery shafts. Local defects on an inner race, outer race, or rolling element can produce vibration impacts as the rolling elements interact with the damaged surface. Accelerometers capture these responses, and time-domain statistics and frequency spectra provide useful descriptions for condition-monitoring studies.
+
+This internship project is an educational baseline rather than an industrial diagnostic system. It implements a clear end-to-end sequence: load MATLAB recordings, normalize their sample rates, calculate interpretable features, compare plots, and test two classical classifiers without splitting windows from one file across train and test.
+
+\section{Objectives}
+\begin{enumerate}[label=\arabic*.]
+    \item Read real CWRU MATLAB recordings and preserve signal and metadata provenance.
+    \item Compare healthy baseline with selected inner-race, ball, and outer-race faults.
+    \item Compute mean, RMS, standard deviation, amplitude extrema, peak-to-peak, kurtosis, skewness, and crest factor.
+    \item Plot waveforms, feature comparisons, FFT spectra, model metrics, and confusion matrices.
+    \item Compare a Decision Tree and a Random Forest using a recording-level split.
+    \item Explain the limitations of a small CWRU test split and distinguish predictions from ground truth.
+\end{enumerate}
+
+\section{Scope}
+The current analysis uses the DE channel for features and classification. FE channels are extracted when available but are not model inputs. The selected fault recordings use a single seeded defect size (0.007 inch), and outer-race examples use the 6:00 position. The project does not claim to implement envelope demodulation, order tracking, remaining-useful-life estimation, or field maintenance decisions.
+
+\chapter{Dataset and Data Provenance}
+
+\section{CWRU recordings}
+The originally supplied files 97--100 are all healthy normal-baseline files. To support the requested four-class comparisons with measured data, the project adds official CWRU 12 kHz DE fault files. The label catalogue is stored in \texttt{data/recordings.csv}.
+
+\begin{table}[H]
+\centering
+\caption{Selected CWRU recordings and conditions}
+\begin{tabular}{lllr}
+\toprule
+Condition & Defect & Files & Recordings\\
+\midrule
+Healthy & Normal baseline & 97--100 & 4\\
+Inner Race Fault & Inner race, 0.007 in & 105--108 & 4\\
+Ball Fault & Rolling element, 0.007 in & 118--121 & 4\\
+Outer Race Fault & Outer race at 6:00, 0.007 in & 130--133 & 4\\
+\midrule
+Total & Four labels; 0--3 HP & -- & 16\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{Recording mapping by motor load}
+\begin{tabular}{r r l l l l}
+\toprule
+Load & Approx. RPM & Healthy & Inner race & Ball & Outer race\\
+\midrule
+0 HP & 1797 & 97 & 105 & 118 & 130\\
+1 HP & 1772 & 98 & 106 & 119 & 131\\
+2 HP & 1750 & 99 & 107 & 120 & 132\\
+3 HP & 1730 & 100 & 108 & 121 & 133\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Sampling-rate correction}
+The user-supplied scanned reference report states that the CWRU normal recordings were acquired at 48 kHz and the fault recordings at 12 kHz, and describes anti-aliased resampling of the normal files to 12 kHz for comparison (PDF pp.~16--17). Accordingly, the manifest stores the source acquisition rate, while the analysis pipeline standardizes signals to 12 kHz using \texttt{scipy.signal.resample\_poly}.
+
+\begin{table}[H]
+\centering
+\caption{Acquisition and common analysis rates}
+\begin{tabular}{lrr}
+\toprule
+Signal group & Source acquisition rate & Analysis rate\\
+\midrule
+Healthy files 97--100 & 48,000 samples/s & 12,000 samples/s\\
+Selected fault files & 12,000 samples/s & 12,000 samples/s\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+This correction matters: treating a 48 kHz signal as if it were acquired at 12 kHz would distort both its time axis and frequency interpretation. The current report and \texttt{reports/} outputs were regenerated after applying this correction. Earlier uncorrected project outputs are superseded.
+
+\section{Metadata and labels}
+The catalogue defines label, fault type, defect diameter, load, reference RPM, and source sampling rate. The MATLAB loader reads DE/FE arrays and scalar RPM when present. File RPM values are used in result tables when present; catalogue speeds are approximate reference values. Sampling rate is supplied by the manifest because it is not guaranteed to be encoded as a scalar in each MAT file.
+
+\chapter{Methods}
+
+\section{MATLAB loading}
+The loader uses \texttt{scipy.io.loadmat}, identifies variables ending in \texttt{\_DE\_time} and \texttt{\_FE\_time}, squeezes MATLAB column arrays into vectors, and rejects empty, malformed, or non-finite signal arrays. Missing signals and missing catalogue files raise explicit errors rather than being replaced by synthetic values.
+
+\section{Resampling}
+Signals acquired above the common 12 kHz analysis rate are low-pass filtered during polyphase decimation. For the selected 48 kHz healthy files this is a factor-of-four reduction. Signals already acquired at 12 kHz are left at that rate. Upsampling is not used. Both source and standardized frequencies are retained in the feature export.
+
+\section{Time-domain features}
+For a signal window \(x_1,\ldots,x_N\), the mean and RMS are
+\[
+\bar{x}=\frac{1}{N}\sum_{i=1}^{N}x_i,\qquad
+\mathrm{RMS}=\sqrt{\frac{1}{N}\sum_{i=1}^{N}x_i^2}.
+\]
+The population standard deviation is
+\[
+\sigma=\sqrt{\frac{1}{N}\sum_{i=1}^{N}(x_i-\bar{x})^2}.
+\]
+Maximum, minimum, and peak-to-peak are \(\max(x)\), \(\min(x)\), and \(\max(x)-\min(x)\). Crest factor is \(\max|x|/\mathrm{RMS}\). Skewness is the bias-corrected third standardized moment. Kurtosis is bias-corrected Fisher excess kurtosis, for which a normal reference has a value near zero.
+
+\begin{table}[H]
+\centering
+\caption{Features calculated by the project}
+\begin{tabular}{lll}
+\toprule
+Feature & Unit & Purpose / interpretation\\
+\midrule
+Mean & \(g\) & Signal offset\\
+RMS & \(g\) & Overall vibration magnitude\\
+Standard deviation & \(g\) & Variation around the mean\\
+Maximum amplitude & \(g\) & Largest positive sample\\
+Minimum amplitude & \(g\) & Most negative sample\\
+Peak-to-peak amplitude & \(g\) & Full observed amplitude range\\
+Excess kurtosis & Dimensionless & Tail / impulsiveness descriptor\\
+Skewness & Dimensionless & Distribution asymmetry\\
+Crest factor & Dimensionless & Absolute peak divided by RMS\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{FFT analysis}
+For representative 0 HP comparisons, the first one second of each DE signal is mean-removed and multiplied by a Hann window. A one-sided real FFT is scaled using the window sum. At 12 kHz and one second, the FFT bin spacing is 1 Hz and the Nyquist frequency is 6 kHz. The reported strongest bins are measured spectral components, not automatically verified BPFI, BPFO, or BSF frequencies. The project does not perform envelope analysis.
+
+\section{Machine-learning windows}
+The nine time-domain features are extracted from consecutive non-overlapping 0.25-second windows. At 12 kHz, this corresponds to 3,000 samples per window. Complete recording files are assigned to train/test sets before feature windows are generated. The input feature columns exclude the window start-time metadata.
+
+\section{Recording-level split}
+Within each class, one of the four files was assigned to the test set using a fixed random seed (42). The remaining three files per class were used for training. This results in 12 training recordings and four test recordings. No window from a test recording is used during fitting.
+
+\begin{table}[H]
+\centering
+\caption{Exact deterministic split}
+\begin{tabular}{ll}
+\toprule
+Split & Recording files\\
+\midrule
+Train & 97, 98, 100, 105, 106, 107, 118, 119, 120, 130, 131, 132\\
+Test & 99, 108, 121, 133\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Classifiers and metrics}
+The Decision Tree uses scikit-learn defaults with \texttt{random\_state=42}. The Random Forest uses 200 trees, balanced class weights, \texttt{random\_state=42}, and parallel workers. Models are compared using accuracy and macro precision, recall, and F1. The test set is not used to choose hyperparameters.
+
+\chapter{Results}
+
+\section{Recording-level features}
+All 16 files were processed at 12 kHz. Table~\ref{tab:classsummary} gives feature means across the four complete recordings in each class. The standard deviation column is variability between recording-level RMS values; it is not the within-recording standard deviation feature.
+
+\begin{table}[H]
+\centering
+\caption{Class-level descriptive summary across four recordings}
+\label{tab:classsummary}
+\begin{tabular}{lrrrr}
+\toprule
+Class & Mean RMS (g) & SD RMS (g) & Mean excess kurtosis & Mean crest factor\\
+\midrule
+Healthy & 0.0622 & 0.0067 & -0.0525 & 4.4586\\
+Ball Fault & 0.1448 & 0.0070 & -0.0826 & 4.4747\\
+Inner Race Fault & 0.2994 & 0.0101 & 2.4484 & 5.5417\\
+Outer Race Fault & 0.6030 & 0.0452 & 4.7653 & 5.4238\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Same-load comparison}
+At 0 HP, the healthy file 97 has RMS 0.0718 g. The corresponding selected inner-race, ball, and outer-race files have RMS of 0.2915 g, 0.1392 g, and 0.6695 g, respectively. Relative to the selected healthy example, those are 4.06, 1.94, and 9.33 times the RMS. These are ratios for four particular recordings, not calibrated alarm thresholds.
+
+\section{Model metrics}
+There are 460 training windows and 160 test windows. The test consists of 40 windows from each of the four held-out recordings. Both classifiers classified all 160 windows correctly in this deterministic run.
+
+\begin{table}[H]
+\centering
+\caption{Window-level test metrics on the recording-level split}
+\begin{tabular}{lrrrrr}
+\toprule
+Model & Accuracy & Macro precision & Macro recall & Macro F1 & Correct / total\\
+\midrule
+Decision Tree & 1.000 & 1.000 & 1.000 & 1.000 & 160/160\\
+Random Forest & 1.000 & 1.000 & 1.000 & 1.000 & 160/160\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+For either model, the confusion matrix in the class order Ball, Healthy, Inner Race, Outer Race is
+\[
+\begin{bmatrix}
+40&0&0&0\\
+0&40&0&0\\
+0&0&40&0\\
+0&0&0&40
+\end{bmatrix}.
+\]
+These are 160 window predictions clustered into four test files, not 160 independent bearing tests.
+
+\section{Prediction demonstration}
+Running inference on \texttt{108.mat} returns the catalogue class \emph{Inner Race Fault}. This file is also in the held-out list, so the run verifies that the saved-model prediction path operates; it is not a new independent or unlabeled field recording. The score aggregated across windows is not calibrated to the probability of actual machine failure and is not ground truth.
+
+\chapter{Figures}
+
+\begin{figure}[H]\centering
+\includegraphics[width=0.9\textwidth]{01_summary.png}
+\caption{Generated report summary and project-derived findings.}\end{figure}
+
+\begin{figure}[H]\centering
+\includegraphics[width=\textwidth]{02_recording_features.png}
+\caption{Recording-level feature table for the selected recordings.}\end{figure}
+
+\begin{figure}[H]\centering
+\includegraphics[width=0.95\textwidth]{03_waveforms.png}
+\caption{Representative 0 HP DE waveforms after standardizing to 12 kHz.}\end{figure}
+
+\begin{figure}[H]\centering
+\includegraphics[width=0.95\textwidth]{04_rms_by_load.png}
+\caption{RMS comparison across catalogue conditions and motor loads.}\end{figure}
+
+\begin{figure}[H]\centering
+\includegraphics[width=0.95\textwidth]{05_kurtosis_by_load.png}
+\caption{Excess kurtosis comparison across catalogue conditions and motor loads.}\end{figure}
+
+\begin{figure}[H]\centering
+\includegraphics[width=0.95\textwidth]{06_fft_spectra.png}
+\caption{One-sided FFT spectra for representative 0 HP recordings.}\end{figure}
+
+\begin{figure}[H]\centering
+\includegraphics[width=\textwidth]{07_all_features.png}
+\caption{Nine time-domain features compared across catalogue conditions.}\end{figure}
+
+\begin{figure}[H]\centering
+\includegraphics[width=0.95\textwidth]{08_model_metrics.png}
+\caption{Classifier metrics on held-out windows.}\end{figure}
+
+\begin{figure}[H]\centering
+\includegraphics[width=\textwidth]{09_confusion_matrices.png}
+\caption{Decision Tree and Random Forest window-level confusion matrices.}\end{figure}
+
+\chapter{Findings from the Supplied Reference Report}
+
+\section{Separate source and project results}
+The user's scanned PDF discusses a broader bearing/prognostics study involving CWRU, FEMTO/PRONOSTIA, and C-MAPSS. The following numbers are transcribed from its CWRU sections (PDF pp.~16--20 and 35--40) and are **not** calculated by this project. The scan has no selectable text and OCR can misread decimals; verify these values against the original page image before formal submission.
+
+\section{Different CWRU experiment}
+The reference document describes normal and nine fault type/severity combinations, with 0.007, 0.014, and 0.021-inch faults over four loads. It reports 2,048-sample windows with a 1,024-sample hop and approximately 4,643 windows. In contrast, the present project uses four classes, one 0.007-inch size, and 3,000-sample non-overlapping windows of 0.25 seconds. The results are therefore not directly comparable.
+
+\section{Reference evaluation protocol}
+The reference document reports the following CWRU random-window versus leave-one-load-out results:
+
+\begin{table}[H]
+\centering
+\caption{Selected CWRU results reported by the supplied PDF}
+\begin{tabular}{lrr}
+\toprule
+Reference model/protocol & Accuracy & Notes\\
+\midrule
+Random Forest, random split & 1.000 & Window-random result\\
+Random Forest, leave-one-load-out & \(0.996\pm0.005\) & Lowest fold 0.988\\
+Decision Tree, leave-one-load-out & \(0.912\pm0.076\) & Reported fold variability\\
+Logistic Regression, leave-one-load-out & \(0.960\pm0.069\) & Not in current project\\
+XGBoost, leave-one-load-out & \(0.941\pm0.086\) & Not in current project\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The reference reports a 0.4 percentage-point accuracy drop for its Random Forest from random split to leave-one-load-out, compared with an 8.4-point drop for its Decision Tree. These results illustrate that the evaluation protocol matters. The current split is file-separated but is not a four-fold leave-one-load-out experiment.
+
+\section{Reference feature ablation}
+The supplied PDF reports a 27-feature Random Forest with leave-one-load-out accuracy \(0.996\pm0.005\), and a lower result when only time-domain statistics are used (\(0.941\pm0.052\)). It reports \(0.981\pm0.027\) for band energies and spectral centroid, and \(0.982\pm0.028\) after removing four of its highest-frequency bands. Its feature set and task differ from this project's nine-feature baseline. This is motivation for adding validated spectral features in future work, not evidence that the present classifier uses or benefits from them.
+
+\chapter{Discussion and Limitations}
+
+\section{Engineering interpretation}
+Within these selected CWRU recordings, class-average RMS values increase from healthy to ball fault, inner-race fault, and outer-race fault. Inner- and outer-race classes also have positive mean excess kurtosis in this sample, whereas healthy and ball examples are near zero. These observations are consistent with differences in vibration magnitude and distribution shape, but are specific to the selected test-rig recordings.
+
+The strongest FFT bins are useful for visualization but are not enough to assign a bearing defect frequency. Proper BPFI/BPFO/BSF analysis needs bearing geometry, speed, and methods that distinguish fault modulation, shaft harmonics, structural resonances, and spectral leakage.
+
+\section{Model interpretation}
+The result should be written as: \emph{Both baseline classifiers obtained 100\% window accuracy on one deterministic, recording-separated test split of the selected CWRU subset.} It should not be written as “the system diagnoses bearings with 100\% accuracy.” The independent test unit remains four recordings, despite 160 feature windows.
+
+\section{Limitations}
+\begin{enumerate}
+    \item Only 16 recordings, four labels, and one selected fault severity are included.
+    \item CWRU is laboratory test-rig data, not field validation.
+    \item Different load files may share hardware; recording-level separation does not guarantee separation by physical bearing.
+    \item The test includes only one complete recording per class; its windows are correlated.
+    \item Only one deterministic split is reported; repeated grouped folds and uncertainty are not estimated.
+    \item The ML input is limited to nine time-domain features; no envelope analysis or spectral band features are used.
+    \item A top FFT bin is not automatically a characteristic bearing defect frequency.
+    \item Predictions are not calibrated field-condition probabilities or verified labels.
+    \item Sampling frequencies are curated in the CSV; the MATLAB files are not assumed to expose every acquisition setting.
+    \item The supplied reference PDF is scanned; OCR-transcribed values require page-image verification before formal citation.
+\end{enumerate}
+
+\chapter{Recommendations}
+\begin{enumerate}
+    \item Evaluate with grouped leave-one-load-out folds and, where possible, hold out whole physical bearings or independent test runs.
+    \item Keep all windows from one recording in the same fold and report per-recording as well as per-window scores.
+    \item Repeat evaluation across seeds/folds, report class-wise precision/recall, and quantify uncertainty.
+    \item Add Welch PSD, carefully selected band energies, and envelope analysis as a separately validated feature extension.
+    \item Record the original acquisition rate, resampling operation, software versions, feature definition, split, and random seed for each run.
+    \item Validate false alarms and missed faults on independent machinery before considering any operational use.
+    \item Do not present model scores as safety or maintenance decisions without calibrated validation and engineering review.
+\end{enumerate}
+
+\chapter{Conclusion}
+This project establishes a compact, reproducible workflow for analyzing CWRU bearing vibration signals. It reads actual MATLAB measurements, preserves RPM and acquisition-rate provenance, correctly resamples the 48 kHz normal recordings to 12 kHz, calculates nine time-domain features, plots waveform and FFT comparisons, evaluates two tree classifiers with a recording-level split, and exports report artifacts.
+
+For this selected dataset, the outer-race examples have the largest mean RMS, and the classifier split produced perfect window-level metrics. The small number of held-out files and correlated windows sharply limit the scope of those results. The supplied reference report's leave-one-load-out findings reinforce that a stronger operating-condition holdout is needed. The work is a useful academic demonstration, not a validated industrial diagnostic system.
+
+\appendix
+\chapter{Complete Recording-Level Feature Table}
+\begin{landscape}
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{longtable}{l l r r r r r r r r r r r r r}
+\caption{All recording-level DE feature results; acceleration features in \(g\), remaining statistics dimensionless. Signals analyzed at 12 kHz.}\\
+\toprule
+File & Class & HP & RPM & Acq. Hz & Ana. Hz & Mean & RMS & Std. & Max & Min & Pk--Pk & Kurt. & Skew & Crest\\
+\midrule
+\endfirsthead
+\toprule
+File & Class & HP & RPM & Acq. Hz & Ana. Hz & Mean & RMS & Std. & Max & Min & Pk--Pk & Kurt. & Skew & Crest\\
+\midrule
+\endhead
+97 & Healthy & 0 & 1796 & 48000 & 12000 & 0.0126 & 0.0718 & 0.0707 & 0.2821 & -0.2640 & 0.5461 & -0.2163 & 0.0143 & 3.9309\\
+98 & Healthy & 1 & 1772 & 48000 & 12000 & 0.0126 & 0.0616 & 0.0603 & 0.2556 & -0.2822 & 0.5379 & -0.0242 & 0.0277 & 4.5825\\
+99 & Healthy & 2 & 1750 & 48000 & 12000 & 0.0123 & 0.0573 & 0.0560 & 0.2406 & -0.2630 & 0.5036 & -0.0213 & 0.0190 & 4.5858\\
+100 & Healthy & 3 & 1725 & 48000 & 12000 & 0.0125 & 0.0579 & 0.0566 & 0.2743 & -0.2472 & 0.5215 & 0.0520 & 0.0294 & 4.7352\\
+105 & Inner & 0 & 1797 & 12000 & 12000 & 0.0134 & 0.2915 & 0.2912 & 1.7390 & -1.3799 & 3.1189 & 2.3960 & 0.1640 & 5.9653\\
+106 & Inner & 1 & 1772 & 12000 & 12000 & 0.0058 & 0.2929 & 0.2928 & 1.5808 & -1.4030 & 2.9838 & 2.5424 & 0.1304 & 5.3973\\
+107 & Inner & 2 & 1748 & 12000 & 12000 & 0.0046 & 0.2995 & 0.2995 & 1.6396 & -1.4255 & 3.0652 & 2.5639 & 0.0904 & 5.4743\\
+108 & Inner & 3 & 1721 & 12000 & 12000 & 0.0047 & 0.3136 & 0.3136 & 1.6715 & -1.5355 & 3.2070 & 2.2912 & -0.0132 & 5.3298\\
+118 & Ball & 0 & 1796 & 12000 & 12000 & 0.0126 & 0.1392 & 0.1387 & 0.6039 & -0.6070 & 1.2110 & -0.0152 & -0.0089 & 4.3597\\
+119 & Ball & 1 & 1772 & 12000 & 12000 & 0.0039 & 0.1391 & 0.1390 & 0.6397 & -0.6596 & 1.2993 & -0.0362 & 0.0075 & 4.7433\\
+120 & Ball & 2 & 1748 & 12000 & 12000 & 0.0046 & 0.1473 & 0.1472 & 0.6046 & -0.5667 & 1.1713 & -0.1685 & 0.0271 & 4.1058\\
+121 & Ball & 3 & 1722 & 12000 & 12000 & 0.0042 & 0.1536 & 0.1536 & 0.6715 & -0.7206 & 1.3921 & -0.1102 & 0.0204 & 4.6901\\
+130 & Outer & 0 & 1796 & 12000 & 12000 & 0.0232 & 0.6695 & 0.6691 & 3.6304 & -3.4087 & 7.0391 & 4.6497 & 0.0569 & 5.4225\\
+131 & Outer & 1 & 1773 & 12000 & 12000 & 0.0041 & 0.5919 & 0.5919 & 3.1123 & -3.0120 & 6.1242 & 4.5952 & 0.0334 & 5.2577\\
+132 & Outer & 2 & 1750 & 12000 & 12000 & 0.0039 & 0.5702 & 0.5702 & 3.1013 & -3.0822 & 6.1835 & 4.8525 & 0.0195 & 5.4392\\
+133 & Outer & 3 & 1725 & 12000 & 12000 & 0.0045 & 0.5804 & 0.5804 & 3.2361 & -3.0030 & 6.2391 & 4.9640 & -0.0021 & 5.5757\\
+\bottomrule
+\end{longtable}
+\end{landscape}
+
+\chapter{Reproducibility Commands}
+\begin{verbatim}
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python -m src.main analyze --no-plots
+python -m src.main train --no-plots
+python -m src.main report
+python -m src.main predict data/raw/108.mat
+\end{verbatim}
+The report source and charts are in the project directory. Compile this document from the project root using a LaTeX distribution that includes the packages listed in the preamble:
+\begin{verbatim}
+pdflatex internship_report.tex
+pdflatex internship_report.tex
+\end{verbatim}
+
+\begin{thebibliography}{9}
+\bibitem{cwru_download}
+Case Western Reserve University Bearing Data Center.
+\emph{Download a Data File}.
+\url{https://engineering.case.edu/bearingdatacenter/download-data-file}.
+
+\bibitem{cwru_normal}
+Case Western Reserve University Bearing Data Center.
+\emph{Normal Baseline Data}.
+\url{https://engineering.case.edu/bearingdatacenter/normal-baseline-data}.
+
+\bibitem{cwru_fault}
+Case Western Reserve University Bearing Data Center.
+\emph{12k Drive End Bearing Fault Data}.
+\url{https://engineering.case.edu/bearingdatacenter/12k-drive-end-bearing-fault-data}.
+
+\bibitem{provided_scan}
+User-supplied scanned reference report,
+\texttt{SCAN\_20261127\_122742426\_compressed.pdf}, PDF pp.~16--20 and 35--40.
+Author/title details were not reliably available from the scan; verify the original bibliographic record and OCR-transcribed values before formal academic submission.
+
+\bibitem{project_outputs}
+Project-derived output tables:
+\texttt{reports/recording\_features.csv},
+\texttt{reports/model\_metrics.csv}, and
+\texttt{reports/model\_recording\_split.csv}.
+\end{thebibliography}
+
+\end{document}

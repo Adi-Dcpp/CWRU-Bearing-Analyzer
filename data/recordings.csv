@@ -1,0 +1,17 @@
+filename,label,fault_type,fault_size_in,load_hp,expected_rpm,sampling_frequency_hz
+raw/97.mat,Healthy,None,0,0,1797,48000
+raw/98.mat,Healthy,None,0,1,1772,48000
+raw/99.mat,Healthy,None,0,2,1750,48000
+raw/100.mat,Healthy,None,0,3,1730,48000
+raw/105.mat,Inner Race Fault,Inner Race,0.007,0,1797,12000
+raw/106.mat,Inner Race Fault,Inner Race,0.007,1,1772,12000
+raw/107.mat,Inner Race Fault,Inner Race,0.007,2,1750,12000
+raw/108.mat,Inner Race Fault,Inner Race,0.007,3,1730,12000
+raw/118.mat,Ball Fault,Ball,0.007,0,1797,12000
+raw/119.mat,Ball Fault,Ball,0.007,1,1772,12000
+raw/120.mat,Ball Fault,Ball,0.007,2,1750,12000
+raw/121.mat,Ball Fault,Ball,0.007,3,1730,12000
+raw/130.mat,Outer Race Fault,Outer Race,0.007,0,1797,12000
+raw/131.mat,Outer Race Fault,Outer Race,0.007,1,1772,12000
+raw/132.mat,Outer Race Fault,Outer Race,0.007,2,1750,12000
+raw/133.mat,Outer Race Fault,Outer Race,0.007,3,1730,12000
